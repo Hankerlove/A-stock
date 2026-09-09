@@ -9,6 +9,7 @@ from astock.core.config import SyncConfig
 from astock.data.indicator.compute import compute_indicators
 from astock.data.source.client import TushareClient
 from astock.data.store.db import DataStore
+from astock.data.sync.namechange import sync_namechange
 
 DEPENDENCIES = {
     "stock_basic": [],
@@ -18,6 +19,7 @@ DEPENDENCIES = {
     "daily_basic": ["daily"],
     "suspend_d": ["stock_basic"],
     "tech_indicator": ["daily", "adj_factor"],
+    "namechange": [],
 }
 
 TABLE_DATE_COLS = {
@@ -28,9 +30,13 @@ TABLE_DATE_COLS = {
     "daily_basic": "trade_date",
     "suspend_d": "trade_date",
     "tech_indicator": "trade_date",
+    "namechange": None,
 }
 
-SYNC_ORDER = ["stock_basic", "trade_cal", "daily", "adj_factor", "daily_basic", "suspend_d", "tech_indicator"]
+SYNC_ORDER = [
+    "stock_basic", "trade_cal", "daily", "adj_factor",
+    "daily_basic", "suspend_d", "tech_indicator", "namechange",
+]
 
 
 @dataclass
@@ -158,6 +164,10 @@ class SyncManager:
                 table="stock_basic", mode=mode, rows=0,
                 status="failed", error=str(e),
             )
+
+    def _sync_namechange(self, mode: str) -> SyncResult:
+        rows = sync_namechange(self.client, self.store)
+        return SyncResult(table="namechange", mode=mode, rows=rows, status="success")
 
     def _sync_trade_cal(self, mode: str) -> SyncResult:
         if mode == "full" or not self.store.table_exists("trade_cal"):

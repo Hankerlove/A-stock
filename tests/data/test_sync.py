@@ -40,6 +40,15 @@ def mock_client():
         "pe": [5.5],
     })
     client.fetch_suspend_d.return_value = pd.DataFrame()
+    client.fetch_stock_basic_history.return_value = pd.DataFrame({"ts_code": ["000001.SZ"]})
+    client.fetch_namechange.return_value = pd.DataFrame({
+        "ts_code": ["000001.SZ"],
+        "name": ["平安银行"],
+        "start_date": ["20200101"],
+        "end_date": [None],
+        "ann_date": ["20191230"],
+        "change_reason": ["改名"],
+    })
     return client
 
 
@@ -100,12 +109,12 @@ class TestSyncManager:
 
     def test_sync_all_respects_order(self, sync_manager):
         results = sync_manager.sync_all()
-        assert len(results) == 7
+        assert len(results) == 8
         tables = [r.table for r in results]
         assert tables == [
             "stock_basic", "trade_cal", "daily",
             "adj_factor", "daily_basic", "suspend_d",
-            "tech_indicator",
+            "tech_indicator", "namechange",
         ]
 
     def test_sync_table_with_dependency(self, sync_manager):
@@ -126,6 +135,18 @@ class TestSyncManager:
         assert DEPENDENCIES["adj_factor"] == ["daily"]
         assert DEPENDENCIES["daily_basic"] == ["daily"]
         assert DEPENDENCIES["suspend_d"] == ["stock_basic"]
+        assert DEPENDENCIES["namechange"] == []
+
+    def test_sync_namechange_has_no_dependencies_or_safe_today_probe(self, sync_manager):
+        """捕获错误：namechange 触发 T+日期探测或依赖既有 7 表。"""
+        sync_manager._get_safe_today = MagicMock(side_effect=AssertionError("should not probe daily"))
+
+        result = sync_manager.sync_table("namechange", mode="inc")
+
+        assert result.status == "success"
+        assert result.table == "namechange"
+        assert result.rows == 1
+        sync_manager.client.fetch_daily.assert_not_called()
 
     def test_resolve_dependencies_returns_stale_deps(self, sync_manager):
         sync_manager._sync_stock_basic("full")

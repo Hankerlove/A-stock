@@ -1,9 +1,14 @@
 """数据完整性校验脚本。检查本地数据库是否存在缺失、重复、异常等问题。"""
+import hashlib
+import json
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import duckdb
+
+from astock.core.exceptions import StoreError
+from astock.data.namechange import inspect_namechange, is_a_share, validate_namechange
 
 
 DATA_DIR = Path("data")
@@ -36,7 +41,14 @@ TABLES = {
     "daily_basic": ("ts_code, trade_date", "trade_date"),
     "suspend_d": ("ts_code, trade_date, suspend_type", "trade_date"),
     "tech_indicator": ("ts_code, trade_date", "trade_date"),
+    "namechange": ("ts_code, name, start_date, end_date, ann_date, change_reason", None),
 }
+
+NAMECHANGE_COLUMNS = ("ts_code", "name", "start_date", "end_date", "ann_date", "change_reason")
+NAMECHANGE_TABLE = DATA_DIR / "namechange" / "namechange.parquet"
+NAMECHANGE_CLEAN_TABLE = DATA_DIR / "namechange_clean" / "namechange.parquet"
+NAMECHANGE_STAGING = DATA_DIR / "_namechange_staging"
+NAMECHANGE_MANIFEST = NAMECHANGE_STAGING / "manifest.json"
 
 
 def pq(table: str) -> str:
@@ -86,6 +98,286 @@ def _describe_columns(conn, table: str) -> set[str]:
         return set()
 
 
+def _table_exists(table: str) -> bool:
+    table_dir = DATA_DIR / table
+    return table_dir.exists() and any(table_dir.glob("*.parquet"))
+
+
+def _namechange_exists() -> bool:
+    return NAMECHANGE_TABLE.exists() or _table_exists("namechange")
+
+
+def _sample(items: list[str], limit: int = 5) -> str:
+    return ", ".join(items[:limit]) if items else "-"
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _local_a_share_codes(conn) -> set[str]:
+    codes: set[str] = set()
+    for table in ("stock_basic", "daily"):
+        try:
+            rows = conn.execute(f"SELECT DISTINCT ts_code FROM {pq(table)}").fetchall()
+        except Exception:
+            continue
+        codes.update(str(row[0]) for row in rows if row[0] is not None and is_a_share(str(row[0])))
+    return codes
+
+
+def _report_namechange_manifest(reporter: Reporter) -> dict | None:
+    if not NAMECHANGE_MANIFEST.exists():
+        print("  namechange manifest: 不存在")
+        return None
+    try:
+        with open(NAMECHANGE_MANIFEST, encoding="utf-8") as f:
+            manifest = json.load(f)
+    except Exception as e:
+        reporter.warn(f"namechange manifest 读取失败: {e}")
+        return None
+
+    target_codes = manifest.get("target_codes") or []
+    completed = manifest.get("completed") or []
+    total_codes = manifest.get("total_codes", len(target_codes))
+    status = manifest.get("status", "unknown")
+    rows = manifest.get("rows", 0)
+    as_of = manifest.get("as_of", "-")
+    quality = manifest.get("quality_status")
+    conflict_count = manifest.get("conflict_count")
+    conflict_report = manifest.get("conflict_report")
+    quality_text = ""
+    if quality is not None:
+        quality_text = f" quality={quality} conflicts={conflict_count} report={conflict_report or '-'}"
+    print(
+        "  namechange manifest: "
+        f"status={status} as_of={as_of} completed={len(completed)}/{total_codes} rows={rows}{quality_text}"
+    )
+    for warning in manifest.get("warnings") or []:
+        reporter.info(f"namechange manifest warning: {warning}")
+    if status == "prepared":
+        prepared_sha = manifest.get("prepared_sha256")
+        prepared_rows = manifest.get("prepared_rows")
+        prepared_as_of = manifest.get("prepared_as_of")
+        print(
+            "    prepared: "
+            f"as_of={prepared_as_of} rows={prepared_rows} sha256={prepared_sha or '-'}"
+        )
+    return manifest
+
+
+def _manifest_binds_current_namechange_raw(manifest: dict | None) -> bool:
+    if not manifest:
+        return False
+    status = manifest.get("status")
+    if status == "completed":
+        return True
+    expected_sha = manifest.get("prepared_sha256")
+    return bool(status == "prepared" and expected_sha and NAMECHANGE_TABLE.exists() and _sha256_file(NAMECHANGE_TABLE) == expected_sha)
+
+
+def _load_namechange_conflict_report(manifest: dict | None, reporter: Reporter) -> dict | None:
+    if not manifest:
+        return None
+    report_ref = manifest.get("conflict_report")
+    if not report_ref:
+        return None
+    report_path = DATA_DIR / str(report_ref)
+    if not report_path.exists():
+        if _manifest_binds_current_namechange_raw(manifest):
+            reporter.error(f"namechange conflict_report 缺失: {report_ref}")
+        else:
+            reporter.warn(f"namechange 未完成 manifest 的 conflict_report 暂不可用: {report_ref}")
+        return None
+    try:
+        with open(report_path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:
+        if _manifest_binds_current_namechange_raw(manifest):
+            reporter.error(f"namechange conflict_report 读取失败: {e}")
+        else:
+            reporter.warn(f"namechange 未完成 manifest 的 conflict_report 读取失败: {e}")
+        return None
+
+
+def _check_namechange_conflict_report(
+    manifest: dict | None,
+    report: dict | None,
+    normalized_rows: int,
+    conflicts: list[dict],
+    reporter: Reporter,
+) -> None:
+    conflict_count = len(conflicts)
+    conflict_code_count = len({str(item.get("ts_code")) for item in conflicts})
+    actual_sha = _sha256_file(NAMECHANGE_TABLE) if NAMECHANGE_TABLE.exists() else None
+    manifest_binds_current_raw = _manifest_binds_current_namechange_raw(manifest)
+
+    if manifest_binds_current_raw:
+        if manifest.get("conflict_count") is not None and int(manifest["conflict_count"]) != conflict_count:
+            reporter.error(f"namechange manifest conflict_count={manifest['conflict_count']} 与实际 {conflict_count} 不一致")
+        if manifest.get("conflict_code_count") is not None and int(manifest["conflict_code_count"]) != conflict_code_count:
+            reporter.error(
+                f"namechange manifest conflict_code_count={manifest['conflict_code_count']} 与实际 {conflict_code_count} 不一致"
+            )
+        expected_quality = "conflicts" if conflict_count else "clean"
+        if manifest.get("quality_status") and manifest.get("quality_status") != expected_quality:
+            reporter.error(f"namechange manifest quality_status={manifest.get('quality_status')} 与实际 {expected_quality} 不一致")
+
+    if report is None:
+        if manifest and manifest.get("conflict_report"):
+            return
+        if manifest_binds_current_raw and any(
+            key in manifest for key in ("quality_status", "conflict_count", "conflict_code_count")
+        ):
+            reporter.error("namechange completed/prepared manifest 缺少 conflict_report")
+        elif conflict_count:
+            reporter.warn("namechange 发现语义冲突但未附 conflict_report；旧 raw 表需补采或人工登记")
+        elif not manifest:
+            reporter.warn("namechange 无 manifest/conflict_report；legacy raw 表无法核对冲突报告")
+        return
+
+    if report.get("schema_version") != 1:
+        reporter.error("namechange conflict_report schema_version 不支持")
+    if int(report.get("rows", -1)) != normalized_rows:
+        reporter.error(f"namechange conflict_report rows={report.get('rows')} 与正式表 rows={normalized_rows} 不一致")
+    if int(report.get("conflict_count", -1)) != conflict_count:
+        reporter.error(f"namechange conflict_report conflict_count={report.get('conflict_count')} 与实际 {conflict_count} 不一致")
+    if int(report.get("conflict_code_count", -1)) != conflict_code_count:
+        reporter.error(
+            f"namechange conflict_report conflict_code_count={report.get('conflict_code_count')} 与实际 {conflict_code_count} 不一致"
+        )
+    if report.get("conflicts") != conflicts:
+        reporter.error("namechange conflict_report conflicts 与实际 inspect 结果不一致")
+    if actual_sha and report.get("raw_sha256") != actual_sha:
+        reporter.error("namechange conflict_report raw_sha256 与正式 raw parquet 不一致")
+
+
+def _check_namechange_manifest_consistency(
+    manifest: dict | None,
+    normalized_rows: int | None,
+    normalized_codes: set[str] | None,
+    reporter: Reporter,
+) -> None:
+    if not manifest:
+        return
+    status = manifest.get("status")
+    target_codes = set(manifest.get("target_codes") or [])
+    completed = set(manifest.get("completed") or [])
+    if status != "completed":
+        if normalized_rows is None:
+            reporter.warn(f"namechange manifest status={status}，正式表缺失，暂存未完成不视为正式表完成")
+        else:
+            reporter.warn(f"namechange manifest status={status}，正式表存在但摘要未完成，请确认同步状态")
+        return
+
+    if normalized_rows is None:
+        reporter.error("namechange manifest 已 completed 但正式表缺失")
+        return
+    expected_rows = manifest.get("rows")
+    if expected_rows is not None and int(expected_rows) != normalized_rows:
+        reporter.error(f"namechange manifest rows={expected_rows} 与正式表 rows={normalized_rows} 不一致")
+    if target_codes and normalized_codes is not None:
+        missing = sorted(target_codes - normalized_codes)
+        if missing:
+            reporter.error(f"namechange 缺失 manifest 目标代码 {len(missing)} 个: {_sample(missing)}")
+    if target_codes and completed != target_codes:
+        reporter.warn("namechange manifest completed 与 target_codes 不一致")
+    expected_sha = manifest.get("prepared_sha256")
+    if expected_sha:
+        if not NAMECHANGE_TABLE.exists():
+            reporter.warn("namechange manifest 含 prepared_sha256，但正式单文件缺失，无法核对 hash")
+        else:
+            actual_sha = _sha256_file(NAMECHANGE_TABLE)
+            if actual_sha != expected_sha:
+                reporter.error("namechange 正式表 hash 与 manifest prepared_sha256 不一致")
+
+
+def _verify_namechange_clean(conn, reporter: Reporter) -> None:
+    if not _table_exists("namechange_clean"):
+        return
+    try:
+        frame = conn.execute(f"SELECT * FROM {pq('namechange_clean')}").df()
+        clean, warnings = validate_namechange(frame)
+        if warnings:
+            reporter.error(f"namechange_clean 校验失败: {'; '.join(warnings)}")
+            return
+        print(f"  namechange_clean 训练表严格校验通过 ✓ 行数: {len(clean):,}")
+    except StoreError as e:
+        reporter.error(f"namechange_clean 校验失败: {e}")
+    except Exception as e:
+        reporter.error(f"namechange_clean 读取或校验失败: {e}")
+
+
+def _verify_namechange(conn, reporter: Reporter) -> None:
+    print()
+    print("=" * 60)
+    print("10. namechange 名称变更检查")
+    print("=" * 60)
+    manifest = _report_namechange_manifest(reporter)
+
+    if not _namechange_exists():
+        reporter.warn("namechange 正式表缺失；旧 7 表仍可继续校验")
+        _verify_namechange_clean(conn, reporter)
+        _check_namechange_manifest_consistency(manifest, None, None, reporter)
+        return
+
+    try:
+        total = _query_scalar(conn, f"SELECT COUNT(*) FROM {pq('namechange')}")
+        unique = _query_scalar(
+            conn,
+            f"SELECT COUNT(DISTINCT (ts_code, name, start_date, end_date, ann_date, change_reason)) FROM {pq('namechange')}",
+        )
+        dupes = total - unique
+        print(f"  namechange        {total:>10,} 行  完整重复: {dupes:>8,}")
+        if dupes > 0:
+            reporter.error(f"namechange 完整重复 {dupes:,} 行")
+            _print_samples(conn, f"""
+                SELECT ts_code, name, start_date, end_date, ann_date, change_reason, COUNT(*) AS n
+                FROM {pq('namechange')}
+                GROUP BY ts_code, name, start_date, end_date, ann_date, change_reason
+                HAVING COUNT(*) > 1
+                ORDER BY n DESC, ts_code, start_date
+            """)
+
+        frame = conn.execute(f"SELECT * FROM {pq('namechange')}").df()
+        normalized, warnings, conflicts = inspect_namechange(frame)
+        normalized_codes = set(normalized["ts_code"].dropna().astype(str).tolist())
+        print(f"  namechange schema/基础格式合法 ✓ 原始行数: {len(normalized):,}")
+        for warning in warnings:
+            reporter.warn(f"namechange {warning}")
+        if conflicts:
+            conflict_codes = sorted({str(item.get("ts_code")) for item in conflicts})
+            conflict_types = sorted({str(item.get("type")) for item in conflicts})
+            reporter.warn(
+                "namechange 语义冲突 "
+                f"{len(conflicts)} 个，涉及 {len(conflict_codes)} 只股票，"
+                f"types={','.join(conflict_types)}；原始采集可完成，但冲突区间不能直接用于训练: {_sample(conflict_codes)}"
+            )
+        else:
+            print("  namechange 语义冲突: 0 ✓")
+
+        report = _load_namechange_conflict_report(manifest, reporter)
+        _check_namechange_conflict_report(manifest, report, len(normalized), conflicts, reporter)
+
+        local_codes = _local_a_share_codes(conn)
+        missing_codes = sorted(local_codes - normalized_codes)
+        if missing_codes:
+            reporter.warn(f"namechange 未覆盖本地 A 股代码 {len(missing_codes)} 个: {_sample(missing_codes)}")
+        else:
+            print("  namechange 覆盖本地 stock_basic/daily A 股代码 ✓")
+
+        _verify_namechange_clean(conn, reporter)
+        _check_namechange_manifest_consistency(manifest, len(normalized), normalized_codes, reporter)
+    except StoreError as e:
+        reporter.error(f"namechange 校验失败: {e}")
+    except Exception as e:
+        reporter.error(f"namechange 读取或校验失败: {e}")
+
+
 def verify(conn):
     reporter = Reporter()
 
@@ -95,6 +387,9 @@ def verify(conn):
     print("=" * 60)
     for tbl, (keys, date_col) in TABLES.items():
         try:
+            if tbl == "namechange" and not _namechange_exists():
+                print(f"  {tbl:<16} 正式表缺失（WARN，兼容旧 7 表）")
+                continue
             total = _query_scalar(conn, f"SELECT COUNT(*) FROM {pq(tbl)}")
             unique = _query_scalar(conn, f"SELECT COUNT(DISTINCT ({keys})) FROM {pq(tbl)}")
             dupes = total - unique
@@ -454,6 +749,9 @@ def verify(conn):
     except Exception as e:
         print(f"  检查失败: {e}")
         reporter.warn("异常涨跌幅检查失败")
+
+    # ---- 10. namechange 独立检查 ----
+    _verify_namechange(conn, reporter)
 
     # ---- 总结 ----
     print()

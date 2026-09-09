@@ -80,6 +80,28 @@ astock config show
 | daily_basic    | 每日指标（PE/PB等）                      | Done |
 | suspend_d      | 停复牌记录                             | Done |
 | tech_indicator | 技术指标（前复权 MACD/KDJ/RSI/MA/布林带/ATR） | Done |
+| namechange     | 历史股票名称变更记录                         | Done |
+
+### namechange 名称变更表
+
+`namechange` 是独立的历史名称变更快照表，不依赖其他 7 张行情/指标表，也不要求重同步其他 7 表。常用操作：
+
+```bash
+astock data sync --table namechange --mode full
+astock data status
+astock data query namechange --filter ts_code=000005.SZ --limit 20
+python tools/verify_data.py
+```
+
+表结构采用 Tushare 原始 6 列：`ts_code`、`name`、`start_date`、`end_date`、`ann_date`、`change_reason`。同一股票可以有多条历史名称记录（一对多）；为保留上游证据，`ts_code + start_date` 不再保证唯一，同键不同内容、区间重叠、开放结束区间夹在中间、`end_date < start_date` 等语义冲突不会在采集阶段丢行或自动修正。`--mode inc` 对该表仍按全量快照刷新处理，不做逐日增量；同步成功后再次运行会重新向上游获取数据并生成新快照。
+
+断点与提交语义：同步过程会写入 `data/_namechange_staging/manifest.json` 和分股票检查点，正式 raw 文件为 `data/namechange/namechange.parquet`。同日失败可直接用原命令续跑，已完成股票不会重复请求，最终仍会聚合所有 checkpoint 重新扫描冲突并生成完整报告；`running` / `failed` 暂存跨日会拒绝续跑。若断点状态未知或过期，先确认没有正在运行的 `namechange` 同步进程，再把 `data/_namechange_staging/` 移动到备份位置（例如同级改名为 `_namechange_staging.bak.<日期>`），然后重新开始同步，不要直接删除以免丢失排障证据。正式提交以 `os.replace` 为唯一提交点：提交前失败时旧正式表不变；提交后如果摘要写入失败，会明确提示“正式表已提交，摘要待恢复”，下次联网同步前会优先通过 prepared/hash 恢复摘要状态。
+
+每次成功快照都会生成独立语义冲突 JSON：`data/namechange_conflicts/<raw_sha256>.json`，其中包含 `schema_version`、`as_of`、`raw_sha256`、`total_codes`、`rows`、`conflict_count`、`conflict_code_count`、`conflicts`。报告按 raw parquet 内容 hash 寻址；如果后续同步生成完全相同 raw hash，会复用已存在报告并保留报告内首次采集的 `as_of`，不会因当前 manifest 日期不同而覆盖旧报告。即使 `conflict_count=0` 也会生成报告；manifest 中的 `quality_status` 只表示 `clean` 或 `conflicts`，`status=completed` 只表示采集和 raw 提交完成，不等于冲突区间可直接用于训练。训练侧应按冲突报告剔除或人工核验受影响区间，而不是整股历史一刀切删除。
+
+人工核验后的训练表单独存放：`data/namechange_corrections/namechange_corrections.json` 记录每条修正的原始匹配行、修正动作、证据 URL 和理由；同内容的版本化审计源保存在 `docs/namechange-corrections-2026-09-09.json`，用于随 Git 上云留痕。`data/namechange_clean/namechange.parquet` 是在保留 raw 快照不变的前提下生成的严格训练用表。`tools/verify_data.py` 会在 clean 表存在时额外执行严格校验；clean 表若仍有区间冲突或公告日期质量告警，将作为 ERROR 报出。
+
+边界说明：`namechange` 是 raw 原始表，不是完整 ST 状态库或退市状态库，不会因为股票当前 ST 而删除历史记录；`end_date` 为空只表示该名称区间未在上游记录结束日期，不等同于股票未退市；全量成功只代表本地成功拉取并校验了当前目标代码集合，不保证 Tushare 上游历史完全无缺漏。旧的 `tools/deduplicate.py` 仍只覆盖原 7 表，不处理 `namechange`。
 
 
 ## 可视化图表
@@ -415,7 +437,7 @@ pytest --cov=astock --cov-report=term-missing
 python tools/verify_data.py
 ```
 
-`tools/verify_data.py` 默认忽略 2000 年以前的历史质量问题，并按 ERROR/WARN 分级输出：ERROR 会导致退出码为 1，WARN 仅提示需要关注。校验内容包括主键重复、交易日缺失、表间日期对齐、完整可用日期、2000 年后核心行情字段空值/OHLC 合法性、最近 60 天股票-日期键级别对齐、技术指标可用性和异常涨跌幅样本。
+`tools/verify_data.py` 默认忽略 2000 年以前的历史质量问题，并按 ERROR/WARN 分级输出：ERROR 会导致退出码为 1，WARN 仅提示需要关注。校验内容包括主键重复、交易日缺失、表间日期对齐、完整可用日期、2000 年后核心行情字段空值/OHLC 合法性、最近 60 天股票-日期键级别对齐、技术指标可用性、异常涨跌幅样本，以及独立的 `namechange` schema/完整重复/语义冲突/覆盖/manifest/冲突报告检查。缺少 `namechange` 只记 WARN 以兼容旧 7 表数据集；存在 `namechange` 但字段缺失、必填为空、非法代码、非法日期或完整 6 列重复会记 ERROR；同键不同内容或区间冲突记 WARN。仅当 manifest 为 `completed`，或 `prepared_sha256` 明确匹配当前正式 raw 时，才把 manifest 质量字段与当前 raw 强绑定校验；`running`/`failed` 只作为同步进度提示，不用未完成 manifest 的默认 `quality_status`/计数判定旧正式 raw。新完成快照引用的 `conflict_report` 必须与实际 raw/hash/count 一致，否则记 ERROR。`namechange` 不参与行情完整可用日期计算。
 
 ## 免责声明
 
