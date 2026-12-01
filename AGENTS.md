@@ -86,7 +86,8 @@ python tools/deduplicate.py
 
 ## Tushare API 已知问题
 
-- **daily 接口 ts_code 上限 1000**（非文档声明的 5000），代码已在 `_sync_daily` 中硬截断 `min(batch_size, 1000)`
+- **daily 接口不支持多 ts_code 组合查询**：把股票代码拼成逗号列表（`ts_code="000001.SZ,000002.SZ"`）无论配 `trade_date` 还是 `start_date/end_date` 都会**静默返回 0 行**（不抛异常），只有单 `ts_code` 或纯 `trade_date` 可用。因此 `_sync_daily` 已改为按交易日整日拉取（一次 5000+ 行），并对返回 0 行的交易日打印警告
+- **daily 接口 ts_code 上限 1000**（非文档声明的 5000），历史上 `_sync_daily` 曾按 `min(batch_size, 1000)` 分批；改为整日拉取后该限制不再触发
 - **频率限制 200次/分钟/接口**，代码中所有 API 调用后有 `time.sleep(0.4)`（约 150次/分钟）
 - **`is_open` 字段返回 BIGINT (1/0)**，不是 VARCHAR，比较时需处理两种类型 `in (1, "1")`
 - **`read_parquet` 需加 `union_by_name=true`**，否则不同 parquet 文件间列类型不一致时 DuckDB 报类型转换错误

@@ -2,6 +2,8 @@
 
 A 股本地数据同步、选股策略和回测系统。从 [Tushare Pro](https://tushare.pro) 拉取股票数据，以 Parquet + DuckDB 本地存储，通过 CLI 执行数据管理、策略信号和中低频回测。
 
+> **分支边界：** 本 README 描述当前检出的 `feature/quant` 分支，不代表其他工作树的未提交功能已经集成。当前分支包含 8 张数据表、名称变更同步/校验、内置策略和回测；X5 模型、每日持仓助手及主板 Top3 研究各在独立工作树，不能在当前分支直接运行 `astock advisor`、`astock research` 或 `astock ml`。相关模型仍是实验观察级，不构成可靠买入依据。
+
 ## 环境准备
 
 ```bash
@@ -23,7 +25,7 @@ astock --help
 ## 快速开始
 
 ```bash
-# 一键全量同步（首次运行）
+# 首次全量同步；日常更新建议按表同步并核对校验结果
 astock data sync
 
 # 查看数据状态
@@ -67,6 +69,47 @@ astock backtest run \
 # 查看配置
 astock config show
 ```
+
+**日常同步注意：** `daily` 已改为**按交易日整日拉取**（`fetch_daily(trade_date=...)`）。此前的实现把股票代码拼成逗号列表分批查询，Tushare 对多 `ts_code` 组合查询会**静默返回 0 行**，导致同步实际未写入数据却被 CLI 显示为“已是最新”，本地行情一度停在旧交易日。现在若某交易日接口返回 0 行，会打印 `[daily] 警告: ... 接口返回 0 行` 明确提示，不再静默通过。仍需按 `stock_basic → trade_cal → daily → adj_factor → daily_basic → suspend_d → tech_indicator` 逐表处理，并运行 `python tools/verify_data.py` 查看完整可用日期；也不要只凭 `[OK]` 判断最新交易日已落盘（`[OK] ... 0 行` 只代表本次没有需要写入的新数据）。`namechange` 是独立快照，按需核验后同步。校验通过也不等于名称资料覆盖完整或模型具备盈利能力。
+
+## 分支成果与目录速览
+
+下面区分**当前分支已跟踪的文件**与**其他工作树内尚未合并的研究**。相对 `main`，本分支新增的文件由 `git diff --name-status main...HEAD` 确认；`data/`、`reports/` 等本地文件和别的工作树不能当作已进入当前分支的源码。
+
+```text
+A-Stock/
+├── README.md、AGENTS.md               # 使用说明与项目约定
+├── pyproject.toml、environment.yml     # Python 包与 Conda 环境
+├── config_example.config              # 配置样例；config.yaml 为本地配置
+├── src/astock/
+│   ├── core/                           # 配置、异常、日志
+│   ├── data/
+│   │   ├── source/                     # Tushare 接口
+│   │   ├── sync/                       # 行情同步与 namechange 独立快照同步
+│   │   ├── store/                      # DuckDB + Parquet
+│   │   └── indicator/                  # 技术指标
+│   ├── strategy/                       # 四种内置选股策略
+│   ├── backtest/                       # T+1 回测引擎
+│   ├── visualization/                  # K 线图
+│   └── cli/                            # 当前可运行命令入口
+├── tests/                              # 对应模块测试
+├── tools/                              # 数据校验、去重、查询工具
+├── skills/                             # 同步校验与名称冲突处理 Skill
+├── docs/                               # 设计、计划与名称修正审计记录
+├── experiment/                         # 既有策略回测资料
+└── data/                               # 本地行情与名称快照，不作源码提交
+```
+
+**相对 `main`，当前 `feature/quant` 新增：** `src/astock/data/namechange.py`、`src/astock/data/namechange_corrections.py`、`src/astock/data/sync/namechange.py`（名称变更采集、校验和审计修正）；`tests/data/test_namechange*.py`、`tests/cli/test_data_cmd.py`、`tests/tools/test_verify_data.py`；`skills/astock-namechange-conflict/`、`skills/astock-sync-verify/`；`docs/namechange-*` 及 `docs/superpowers/{specs,plans}/` 下的名称同步和 ML 设计/计划文档。数据 CLI、Tushare 客户端、同步管理器、校验脚本及本 README 等是**修改已有文件**，不是新增模块。`docs/superpowers/plans/2026-09-10-xgb-ml-stock-prediction.md` 是实施计划，不表示当前分支已有 `src/astock/ml/`。
+
+**隔离工作树，尚未合并：**
+
+| 工作树分支 | 已存在的文件和证据 | 在当前分支的状态 |
+|---|---|---|
+| `worktree-xgb-ml-stock-prediction` | `src/astock/ml/` 中的 X5 模型研究、`src/astock/advisor/` 每日评分与持仓事实包、`src/astock/cli/advisor_cmd.py`、`.claude/skills/astock-daily-advisor/SKILL.md`、`tests/ml/`、`tests/advisor/`；本地模型和观察报告在该工作树的 `reports/` | 大量改动仍未提交/未合并；当前分支无 `advisor` 命令。X5 是五交易日相对收益排序的实验模型，分数不是概率。 |
+| `research/mainboard-daily-top3` | `src/astock/research/`、`src/astock/cli/research_cmd.py`、`tests/research/`、`docs/research/`；独立的主板日度 Top3 研究原型 | 改动仍未提交/未合并；正式可交易净收益验收为 `BLOCKED`，未取代 X5，也不能把开发期命中率当盈利能力。 |
+
+这两个工作树都从本仓库派生，但**模型助手与新 Top3 研究目前不是同一条已集成的运行链路**。演示或复核时须在对应工作树使用其源码、模型与只读数据快照；不可把 `main` 或 `feature/quant` 的 `astock` 安装入口误当作已具备研究命令。未提交/本地产物不会因切换分支自动出现在主仓库。
 
 ## 数据表
 
@@ -405,24 +448,7 @@ astock backtest run \
 
 ## 项目结构
 
-```
-A_stock/
-├── config.yaml              # 配置文件
-├── environment.yml          # Conda 环境
-├── pyproject.toml           # 包配置
-├── src/astock/
-│   ├── core/                # 基础设施（配置/异常/日志）
-│   ├── data/
-│   │   ├── source/          # Tushare API 封装
-│   │   ├── sync/            # 同步策略（全量/增量+级联）
-│   │   └── store/           # DuckDB + Parquet 存储
-│   │   └── indicator/       # 技术指标计算（前复权）
-│   ├── strategy/            # 选股策略（红利低波/价值低波/动量反转/量价突破）
-│   ├── backtest/            # T+1 回测引擎
-│   └── cli/                 # CLI 命令入口
-├── tests/                   # 测试文件
-├── data/                    # 本地数据库（gitignore）
-```
+当前分支目录及两条未合并的研究工作树见上文[分支成果与目录速览](#分支成果与目录速览)。不要将工作树里的未提交代码视作已发布到当前分支。
 
 ## 开发
 

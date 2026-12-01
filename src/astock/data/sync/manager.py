@@ -203,32 +203,33 @@ class SyncManager:
             print("  [daily] 已是最新", flush=True)
             return SyncResult(table="daily", mode=mode, rows=0, status="success")
 
-        batch_size = min(self.config.batch_size, 1000)
         total_rows = 0
         total_dates = len(trade_days)
-        print(f"  [daily] 共 {total_dates} 个交易日待同步 (batch={batch_size})", flush=True)
+        empty_days: list[str] = []
+        print(f"  [daily] 共 {total_dates} 个交易日待同步", flush=True)
 
         for idx, trade_date in enumerate(trade_days):
-            active_stocks = self._get_active_stocks(trade_date)
-            batches = (len(active_stocks) + batch_size - 1) // batch_size
-            date_rows = []
-            for i in range(0, len(active_stocks), batch_size):
-                batch = active_stocks[i:i + batch_size]
-                ts_codes = ",".join(batch)
-                df = self.client.fetch_daily(ts_code=ts_codes, trade_date=trade_date)
-                if not df.empty:
-                    date_rows.append(df)
-                time.sleep(3.0)
-            if date_rows:
-                merged = pd.concat(date_rows, ignore_index=True)
-                self.store.save("daily", merged, mode="append")
-                total_rows += len(merged)
+            # 按交易日整日拉取：Tushare daily 已不支持多 ts_code 组合查询
+            # （ts_code 传逗号列表会静默返回 0 行），因此不再按股票分批。
+            df = self.client.fetch_daily(trade_date=trade_date)
+            if not df.empty:
+                self.store.save("daily", df, mode="append")
+                total_rows += len(df)
+            else:
+                empty_days.append(trade_date)
+            time.sleep(0.5)
 
             # 进度：每 50 个交易日或最后一个打印
             if (idx + 1) % 50 == 0 or idx == total_dates - 1:
                 pct = (idx + 1) * 100 // total_dates
                 print(f"  [daily] {idx + 1}/{total_dates} ({pct}%)  {trade_date}  "
-                      f"stocks={len(active_stocks)} 累计={total_rows:,}行", flush=True)
+                      f"累计={total_rows:,}行", flush=True)
+
+        if empty_days:
+            preview = ",".join(empty_days[:10])
+            suffix = "" if len(empty_days) <= 10 else f" ... 共 {len(empty_days)} 日"
+            print(f"  [daily] 警告: 以下交易日接口返回 0 行，需人工确认: {preview}{suffix}",
+                  flush=True)
 
         return SyncResult(table="daily", mode=mode, rows=total_rows, status="success")
 
