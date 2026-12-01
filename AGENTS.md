@@ -2,7 +2,7 @@
 
 ## 项目概述
 
-A 股量化交易系统。第一阶段：本地数据同步系统。
+A 股量化交易系统。Phase 1 数据同步 + Phase 2 策略回测已完成。
 
 ## 技术栈
 
@@ -12,32 +12,50 @@ A 股量化交易系统。第一阶段：本地数据同步系统。
 - DuckDB + Parquet 本地存储
 - Typer CLI
 - pytest 测试
+- pandas + numpy（因子计算与回测）
 
 ## 关键文件
 
 - `config.yaml` — 配置文件（含 Tushare token，通过环境变量注入）
 - `src/astock/core/` — 共享基础设施（Config, 异常体系, 日志）
 - `src/astock/data/source/` — Tushare API 客户端（含指数退避重试）
-- `src/astock/data/sync/` — 同步管理器（6 表级联依赖，日期原子化保存）
-- `src/astock/data/store/` — DuckDB + Parquet 存储层（含去重）
-- `src/astock/data/indicator/` — 技术指标计算（纯 numpy，前复权）
-- `src/astock/cli/` — Typer 命令入口（config/data/cal/strategy/backtest 五组子命令）
-- `tools/verify_data.py` — 数据完整性校验脚本（5 项检查）
-- `tools/deduplicate.py` — 按主键去重脚本（用户自维护）
+- `src/astock/data/sync/` — 同步管理器（7 张行情/指标表级联依赖，namechange 独立快照同步，日期原子化保存，安全截止日期探测）
+- `src/astock/data/store/` — DuckDB + Parquet 存储层（含去重，union_by_name）
+- `src/astock/data/indicator/` — 技术指标计算（纯 numpy，前复权，7 类指标）
+- `src/astock/strategy/` — 选股策略模块（注册表、因子库、4 个内置策略）
+- `src/astock/backtest/` — 回测引擎（T+1 调仓、成本模拟、绩效指标）
+- `src/astock/cli/` — Typer 命令入口（config/data/strategy/backtest 四组子命令）
+- `tools/verify_data.py` — 数据完整性校验脚本（行情日期/键级别对齐 + namechange raw/clean 独立校验）
+- `tools/deduplicate.py` — 按主键去重脚本（旧 7 表覆盖，不处理 namechange）
 - `docs/superpowers/specs/` — 设计文档
 - `docs/superpowers/plans/` — 实施计划
 
 ## 当前阶段
 
-Phase 1: 数据同步系统（进行中）
-- 7 张核心表：stock_basic, trade_cal, daily, adj_factor, daily_basic, suspend_d, tech_indicator
-- 级联依赖检查：单表同步自动更新依赖表
-- 边界处理：停牌/退市/新股/除权除息
+Phase 1 (数据同步) + Phase 2 (策略回测) 已完成。
+
+### 数据表（8 张）
+stock_basic, trade_cal, daily, adj_factor, daily_basic, suspend_d, tech_indicator, namechange
+
+### namechange 边界
+- `namechange` 是独立历史名称变更 raw 快照表，不参与行情完整可用日期计算，也不要求重同步其他 7 表
+- `astock data sync` 的完整同步顺序包含 `namechange`；也可单独运行 `astock data sync --table namechange --mode full`
+- raw 正式文件为 `data/namechange/namechange.parquet`；断点 manifest 为 `data/_namechange_staging/manifest.json`
+- 表结构为 Tushare 原始 6 列：`ts_code`, `name`, `start_date`, `end_date`, `ann_date`, `change_reason`；同一股票可有多条历史名称记录
+- 原始采集保留同键不同内容及区间冲突；`data/namechange_conflicts/<raw_sha256>.json` 记录冲突证据，manifest 引用报告。采集 `completed` 不代表可直接训练，严格 `validate_namechange` 仍拒绝语义冲突
+- 人工核验修正写入 `data/namechange_corrections/namechange_corrections.json`；同内容版本化审计源保存在 `docs/namechange-corrections-2026-09-09.json`；训练优先使用严格校验后的 `data/namechange_clean/namechange.parquet`
+- `namechange` 不是完整 ST/退市状态库，`end_date` 空不等于未退市，全量成功不保证上游完整
+
+### 同步关键设计
+- **安全截止日期**: `_get_safe_today()` 通过探测 Tushare daily API（000001.SZ）确定所有表统一的同步截止日，避免 trade_cal/suspend_d 超前 daily
+- **增量同步**: `_get_trade_days_since()` 对 trade_cal 的 SSE/SZSE 重复日期去重，防止每日期同步两次
+- **级联依赖**: 单表同步自动检查并更新依赖表；`namechange` 是独立表，无行情依赖
 
 ## 未来阶段
 
-- Phase 2: 选股策略（ML/DL/LLM）
-- Phase 3: 回测引擎
+- Phase 3: 更多策略（技术指标策略、多因子合成、ML/DL/LLM）
+- 策略参数优化
+- 实盘模拟
 
 ## 协作规范
 
@@ -68,7 +86,8 @@ python tools/deduplicate.py
 
 ## Tushare API 已知问题
 
-- **daily 接口 ts_code 上限 1000**（非文档声明的 5000），代码已在 `_sync_daily` 中硬截断 `min(batch_size, 1000)`
+- **daily 接口不支持多 ts_code 组合查询**：把股票代码拼成逗号列表（`ts_code="000001.SZ,000002.SZ"`）无论配 `trade_date` 还是 `start_date/end_date` 都会**静默返回 0 行**（不抛异常），只有单 `ts_code` 或纯 `trade_date` 可用。因此 `_sync_daily` 已改为按交易日整日拉取（一次 5000+ 行），并对返回 0 行的交易日打印警告
+- **daily 接口 ts_code 上限 1000**（非文档声明的 5000），历史上 `_sync_daily` 曾按 `min(batch_size, 1000)` 分批；改为整日拉取后该限制不再触发
 - **频率限制 200次/分钟/接口**，代码中所有 API 调用后有 `time.sleep(0.4)`（约 150次/分钟）
 - **`is_open` 字段返回 BIGINT (1/0)**，不是 VARCHAR，比较时需处理两种类型 `in (1, "1")`
 - **`read_parquet` 需加 `union_by_name=true`**，否则不同 parquet 文件间列类型不一致时 DuckDB 报类型转换错误

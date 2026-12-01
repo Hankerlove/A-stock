@@ -1,0 +1,138 @@
+{
+  "schema_version": 1,
+  "raw_sha256": "48f396cedc3ac2951ec5a85d2000655d28ef23e77b3cededc486269e6af704a3",
+  "created_at": "2026-09-09",
+  "purpose": "保留 Tushare raw 快照，基于公开公告生成训练可用 namechange_clean 表。",
+  "corrections": [
+    {
+      "action": "drop",
+      "match": {
+        "ts_code": "300132.SZ",
+        "name": "诺斯贝尔",
+        "start_date": "20260718",
+        "end_date": null,
+        "ann_date": "20260718",
+        "change_reason": "其他"
+      },
+      "evidence_urls": [
+        "https://static.cninfo.com.cn/finalpage/2026-08-10/1225466903.PDF",
+        "https://finance.jrj.com.cn/2026/08/10213658059521.shtml"
+      ],
+      "evidence_summary": "公告及报道显示，300132 证券简称自 2026-08-11 起由青松股份变更为诺斯贝尔；证券代码不变。2026-07-18 起始记录与旧简称有效区间重叠，作为上游误写/公告日混入生效日处理，在 clean 表中删除。",
+      "reason": "以证券简称实际生效日期 20260811 为准，删除重叠的提前生效记录。"
+    },
+    {
+      "action": "drop",
+      "match": {
+        "ts_code": "600388.SH",
+        "name": "紫金龙净",
+        "start_date": "20260422",
+        "end_date": null,
+        "ann_date": "20260422",
+        "change_reason": "其他"
+      },
+      "evidence_urls": [
+        "https://stockmc.xueqiu.com/202608/600388_20260812_WFT3.pdf",
+        "https://www.sse.com.cn/assortment/stock/list/info/announcement/index.shtml?productId=600388"
+      ],
+      "evidence_summary": "《公司证券简称变更实施公告》显示，600388 证券简称自 2026-08-17 起由龙净环保变更为紫金龙净；证券代码不变。2026-04-22 起始记录与旧简称有效区间重叠，作为上游误写/公告日混入生效日处理，在 clean 表中删除。",
+      "reason": "以证券简称实际生效日期 20260817 为准，删除重叠的提前生效记录。"
+    },
+    {
+      "action": "drop",
+      "match": {
+        "ts_code": "600768.SH",
+        "name": "富邦新材",
+        "start_date": "20260725",
+        "end_date": null,
+        "ann_date": "20260725",
+        "change_reason": "其他"
+      },
+      "evidence_urls": [
+        "https://data.eastmoney.com/notices/detail/600768/AN202608121827907819.html",
+        "https://stockmc.xueqiu.com/202608/600768_20260813_5A6V.pdf"
+      ],
+      "evidence_summary": "《宁波富邦高新材料股份有限公司证券简称变更实施公告》显示，600768 证券简称自 2026-08-18 起由宁波富邦变更为富邦新材；证券代码不变。2026-07-25 起始记录与旧简称有效区间重叠，作为上游误写/公告日混入生效日处理，在 clean 表中删除。",
+      "reason": "以证券简称实际生效日期 20260818 为准，删除重叠的提前生效记录。"
+    },
+    {
+      "action": "update",
+      "match": {
+        "ts_code": "300132.SZ",
+        "name": "诺斯贝尔",
+        "start_date": "20260811",
+        "end_date": null,
+        "ann_date": "20260718",
+        "change_reason": "其他"
+      },
+      "values": {
+        "ann_date": "20260810"
+      },
+      "evidence_urls": [
+        "https://static.cninfo.com.cn/finalpage/2026-08-10/1225466903.PDF"
+      ],
+      "evidence_summary": "巨潮公告显示，300132 证券简称自 2026-08-11 起变更，公告日期为 2026-08-10。",
+      "reason": "将保留的新简称记录公告日期修正为简称变更实施公告日。"
+    },
+    {
+      "action": "update",
+      "match": {
+        "ts_code": "600388.SH",
+        "name": "紫金龙净",
+        "start_date": "20260817",
+        "end_date": null,
+        "ann_date": "20260422",
+        "change_reason": "其他"
+      },
+      "values": {
+        "ann_date": "20260812"
+      },
+      "evidence_urls": [
+        "https://stockmc.xueqiu.com/202608/600388_20260812_WFT3.pdf",
+        "https://www.sse.com.cn/assortment/stock/list/info/announcement/index.shtml?productId=600388"
+      ],
+      "evidence_summary": "简称变更实施公告显示，600388 证券简称自 2026-08-17 起变更，公告日期为 2026-08-12。",
+      "reason": "将保留的新简称记录公告日期修正为简称变更实施公告日。"
+    },
+    {
+      "action": "update",
+      "match": {
+        "ts_code": "600768.SH",
+        "name": "富邦新材",
+        "start_date": "20260818",
+        "end_date": null,
+        "ann_date": "20260725",
+        "change_reason": "其他"
+      },
+      "values": {
+        "ann_date": "20260813"
+      },
+      "evidence_urls": [
+        "https://data.eastmoney.com/notices/detail/600768/AN202608121827907819.html",
+        "https://stockmc.xueqiu.com/202608/600768_20260813_5A6V.pdf"
+      ],
+      "evidence_summary": "简称变更实施公告显示，600768 证券简称自 2026-08-18 起变更，公告日期为 2026-08-13。",
+      "reason": "将保留的新简称记录公告日期修正为简称变更实施公告日。"
+    },
+    {
+      "action": "update",
+      "match": {
+        "ts_code": "689009.SH",
+        "name": "九号公司-UWD",
+        "start_date": "20201029",
+        "end_date": "20210418",
+        "ann_date": null,
+        "change_reason": "其他"
+      },
+      "values": {
+        "ann_date": "20201028"
+      },
+      "evidence_urls": [
+        "https://static.cninfo.com.cn/finalpage/2020-10-28/1208634455.PDF",
+        "https://www.sse.com.cn/disclosure/announcement/listing/c/c_20201027_5242851.shtml"
+      ],
+      "evidence_summary": "九号公司境内公开发行存托凭证科创板上市公告书及上交所上市交易公告显示，689009 于 2020-10-29 上市交易，公告日期为 2020-10-28。",
+      "reason": "补齐首条名称记录缺失的公告日期。"
+    }
+  ]
+}

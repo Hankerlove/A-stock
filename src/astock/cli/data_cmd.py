@@ -3,6 +3,11 @@ from pathlib import Path
 
 app = typer.Typer(help="数据同步与管理")
 
+DATA_TABLES = [
+    "stock_basic", "trade_cal", "daily", "adj_factor",
+    "daily_basic", "suspend_d", "tech_indicator", "namechange",
+]
+
 
 def _get_sync_manager():
     from astock.core.config import Config
@@ -28,19 +33,25 @@ def sync(
     mgr = _get_sync_manager()
 
     if table:
-        if table not in ["stock_basic", "trade_cal", "daily", "adj_factor", "daily_basic", "suspend_d", "tech_indicator"]:
+        if table not in DATA_TABLES:
             typer.echo(f"无效表名: {table}")
-            typer.echo("有效表名: stock_basic, trade_cal, daily, adj_factor, daily_basic, suspend_d, tech_indicator")
+            typer.echo(f"有效表名: {', '.join(DATA_TABLES)}")
             raise typer.Exit(1)
         result = mgr.sync_table(table, mode=mode)
         _print_result(result)
+        if result.status != "success":
+            raise typer.Exit(1)
     else:
         results = mgr.sync_all()
         total = 0
+        has_failure = False
         for r in results:
             _print_result(r)
             total += r.rows
+            has_failure = has_failure or r.status != "success"
         typer.echo(f"\n总计同步 {total} 条记录")
+        if has_failure:
+            raise typer.Exit(1)
 
 
 def _print_result(r):
@@ -62,12 +73,12 @@ def status():
     cfg = Config.from_yaml("config.yaml")
     store = DataStore(db_path=cfg.storage.db_path, data_dir=cfg.storage.data_dir)
 
-    tables = ["stock_basic", "trade_cal", "daily", "adj_factor", "daily_basic", "suspend_d", "tech_indicator"]
+    tables = DATA_TABLES
     date_cols = {
         "stock_basic": None, "trade_cal": "cal_date",
         "daily": "trade_date", "adj_factor": "trade_date",
         "daily_basic": "trade_date", "suspend_d": "trade_date",
-        "tech_indicator": "trade_date",
+        "tech_indicator": "trade_date", "namechange": None,
     }
 
     typer.echo(f"{'表名':<16} {'行数':>10} {'最新日期':<12} {'状态'}")

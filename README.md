@@ -2,6 +2,8 @@
 
 A 股本地数据同步、选股策略和回测系统。从 [Tushare Pro](https://tushare.pro) 拉取股票数据，以 Parquet + DuckDB 本地存储，通过 CLI 执行数据管理、策略信号和中低频回测。
 
+> **分支边界：** 本 README 描述当前检出的 `feature/quant` 分支，不代表其他工作树的未提交功能已经集成。当前分支包含 8 张数据表、名称变更同步/校验、内置策略和回测；X5 模型、每日持仓助手及主板 Top3 研究各在独立工作树，不能在当前分支直接运行 `astock advisor`、`astock research` 或 `astock ml`。相关模型仍是实验观察级，不构成可靠买入依据。
+
 ## 环境准备
 
 ```bash
@@ -23,7 +25,7 @@ astock --help
 ## 快速开始
 
 ```bash
-# 一键全量同步（首次运行）
+# 首次全量同步；日常更新建议按表同步并核对校验结果
 astock data sync
 
 # 查看数据状态
@@ -68,6 +70,47 @@ astock backtest run \
 astock config show
 ```
 
+**日常同步注意：** `daily` 已改为**按交易日整日拉取**（`fetch_daily(trade_date=...)`）。此前的实现把股票代码拼成逗号列表分批查询，Tushare 对多 `ts_code` 组合查询会**静默返回 0 行**，导致同步实际未写入数据却被 CLI 显示为“已是最新”，本地行情一度停在旧交易日。现在若某交易日接口返回 0 行，会打印 `[daily] 警告: ... 接口返回 0 行` 明确提示，不再静默通过。仍需按 `stock_basic → trade_cal → daily → adj_factor → daily_basic → suspend_d → tech_indicator` 逐表处理，并运行 `python tools/verify_data.py` 查看完整可用日期；也不要只凭 `[OK]` 判断最新交易日已落盘（`[OK] ... 0 行` 只代表本次没有需要写入的新数据）。`namechange` 是独立快照，按需核验后同步。校验通过也不等于名称资料覆盖完整或模型具备盈利能力。
+
+## 分支成果与目录速览
+
+下面区分**当前分支已跟踪的文件**与**其他工作树内尚未合并的研究**。相对 `main`，本分支新增的文件由 `git diff --name-status main...HEAD` 确认；`data/`、`reports/` 等本地文件和别的工作树不能当作已进入当前分支的源码。
+
+```text
+A-Stock/
+├── README.md、AGENTS.md               # 使用说明与项目约定
+├── pyproject.toml、environment.yml     # Python 包与 Conda 环境
+├── config_example.config              # 配置样例；config.yaml 为本地配置
+├── src/astock/
+│   ├── core/                           # 配置、异常、日志
+│   ├── data/
+│   │   ├── source/                     # Tushare 接口
+│   │   ├── sync/                       # 行情同步与 namechange 独立快照同步
+│   │   ├── store/                      # DuckDB + Parquet
+│   │   └── indicator/                  # 技术指标
+│   ├── strategy/                       # 四种内置选股策略
+│   ├── backtest/                       # T+1 回测引擎
+│   ├── visualization/                  # K 线图
+│   └── cli/                            # 当前可运行命令入口
+├── tests/                              # 对应模块测试
+├── tools/                              # 数据校验、去重、查询工具
+├── skills/                             # 同步校验与名称冲突处理 Skill
+├── docs/                               # 设计、计划与名称修正审计记录
+├── experiment/                         # 既有策略回测资料
+└── data/                               # 本地行情与名称快照，不作源码提交
+```
+
+**相对 `main`，当前 `feature/quant` 新增：** `src/astock/data/namechange.py`、`src/astock/data/namechange_corrections.py`、`src/astock/data/sync/namechange.py`（名称变更采集、校验和审计修正）；`tests/data/test_namechange*.py`、`tests/cli/test_data_cmd.py`、`tests/tools/test_verify_data.py`；`skills/astock-namechange-conflict/`、`skills/astock-sync-verify/`；`docs/namechange-*` 及 `docs/superpowers/{specs,plans}/` 下的名称同步和 ML 设计/计划文档。数据 CLI、Tushare 客户端、同步管理器、校验脚本及本 README 等是**修改已有文件**，不是新增模块。`docs/superpowers/plans/2026-09-10-xgb-ml-stock-prediction.md` 是实施计划，不表示当前分支已有 `src/astock/ml/`。
+
+**隔离工作树，尚未合并：**
+
+| 工作树分支 | 已存在的文件和证据 | 在当前分支的状态 |
+|---|---|---|
+| `worktree-xgb-ml-stock-prediction` | `src/astock/ml/` 中的 X5 模型研究、`src/astock/advisor/` 每日评分与持仓事实包、`src/astock/cli/advisor_cmd.py`、`.claude/skills/astock-daily-advisor/SKILL.md`、`tests/ml/`、`tests/advisor/`；本地模型和观察报告在该工作树的 `reports/` | 大量改动仍未提交/未合并；当前分支无 `advisor` 命令。X5 是五交易日相对收益排序的实验模型，分数不是概率。 |
+| `research/mainboard-daily-top3` | `src/astock/research/`、`src/astock/cli/research_cmd.py`、`tests/research/`、`docs/research/`；独立的主板日度 Top3 研究原型 | 改动仍未提交/未合并；正式可交易净收益验收为 `BLOCKED`，未取代 X5，也不能把开发期命中率当盈利能力。 |
+
+这两个工作树都从本仓库派生，但**模型助手与新 Top3 研究目前不是同一条已集成的运行链路**。演示或复核时须在对应工作树使用其源码、模型与只读数据快照；不可把 `main` 或 `feature/quant` 的 `astock` 安装入口误当作已具备研究命令。未提交/本地产物不会因切换分支自动出现在主仓库。
+
 ## 数据表
 
 
@@ -80,6 +123,28 @@ astock config show
 | daily_basic    | 每日指标（PE/PB等）                      | Done |
 | suspend_d      | 停复牌记录                             | Done |
 | tech_indicator | 技术指标（前复权 MACD/KDJ/RSI/MA/布林带/ATR） | Done |
+| namechange     | 历史股票名称变更记录                         | Done |
+
+### namechange 名称变更表
+
+`namechange` 是独立的历史名称变更快照表，不依赖其他 7 张行情/指标表，也不要求重同步其他 7 表。常用操作：
+
+```bash
+astock data sync --table namechange --mode full
+astock data status
+astock data query namechange --filter ts_code=000005.SZ --limit 20
+python tools/verify_data.py
+```
+
+表结构采用 Tushare 原始 6 列：`ts_code`、`name`、`start_date`、`end_date`、`ann_date`、`change_reason`。同一股票可以有多条历史名称记录（一对多）；为保留上游证据，`ts_code + start_date` 不再保证唯一，同键不同内容、区间重叠、开放结束区间夹在中间、`end_date < start_date` 等语义冲突不会在采集阶段丢行或自动修正。`--mode inc` 对该表仍按全量快照刷新处理，不做逐日增量；同步成功后再次运行会重新向上游获取数据并生成新快照。
+
+断点与提交语义：同步过程会写入 `data/_namechange_staging/manifest.json` 和分股票检查点，正式 raw 文件为 `data/namechange/namechange.parquet`。同日失败可直接用原命令续跑，已完成股票不会重复请求，最终仍会聚合所有 checkpoint 重新扫描冲突并生成完整报告；`running` / `failed` 暂存跨日会拒绝续跑。若断点状态未知或过期，先确认没有正在运行的 `namechange` 同步进程，再把 `data/_namechange_staging/` 移动到备份位置（例如同级改名为 `_namechange_staging.bak.<日期>`），然后重新开始同步，不要直接删除以免丢失排障证据。正式提交以 `os.replace` 为唯一提交点：提交前失败时旧正式表不变；提交后如果摘要写入失败，会明确提示“正式表已提交，摘要待恢复”，下次联网同步前会优先通过 prepared/hash 恢复摘要状态。
+
+每次成功快照都会生成独立语义冲突 JSON：`data/namechange_conflicts/<raw_sha256>.json`，其中包含 `schema_version`、`as_of`、`raw_sha256`、`total_codes`、`rows`、`conflict_count`、`conflict_code_count`、`conflicts`。报告按 raw parquet 内容 hash 寻址；如果后续同步生成完全相同 raw hash，会复用已存在报告并保留报告内首次采集的 `as_of`，不会因当前 manifest 日期不同而覆盖旧报告。即使 `conflict_count=0` 也会生成报告；manifest 中的 `quality_status` 只表示 `clean` 或 `conflicts`，`status=completed` 只表示采集和 raw 提交完成，不等于冲突区间可直接用于训练。训练侧应按冲突报告剔除或人工核验受影响区间，而不是整股历史一刀切删除。
+
+人工核验后的训练表单独存放：`data/namechange_corrections/namechange_corrections.json` 记录每条修正的原始匹配行、修正动作、证据 URL 和理由；同内容的版本化审计源保存在 `docs/namechange-corrections-2026-09-09.json`，用于随 Git 上云留痕。`data/namechange_clean/namechange.parquet` 是在保留 raw 快照不变的前提下生成的严格训练用表。`tools/verify_data.py` 会在 clean 表存在时额外执行严格校验；clean 表若仍有区间冲突或公告日期质量告警，将作为 ERROR 报出。
+
+边界说明：`namechange` 是 raw 原始表，不是完整 ST 状态库或退市状态库，不会因为股票当前 ST 而删除历史记录；`end_date` 为空只表示该名称区间未在上游记录结束日期，不等同于股票未退市；全量成功只代表本地成功拉取并校验了当前目标代码集合，不保证 Tushare 上游历史完全无缺漏。旧的 `tools/deduplicate.py` 仍只覆盖原 7 表，不处理 `namechange`。
 
 
 ## 可视化图表
@@ -383,24 +448,7 @@ astock backtest run \
 
 ## 项目结构
 
-```
-A_stock/
-├── config.yaml              # 配置文件
-├── environment.yml          # Conda 环境
-├── pyproject.toml           # 包配置
-├── src/astock/
-│   ├── core/                # 基础设施（配置/异常/日志）
-│   ├── data/
-│   │   ├── source/          # Tushare API 封装
-│   │   ├── sync/            # 同步策略（全量/增量+级联）
-│   │   └── store/           # DuckDB + Parquet 存储
-│   │   └── indicator/       # 技术指标计算（前复权）
-│   ├── strategy/            # 选股策略（红利低波/价值低波/动量反转/量价突破）
-│   ├── backtest/            # T+1 回测引擎
-│   └── cli/                 # CLI 命令入口
-├── tests/                   # 测试文件
-├── data/                    # 本地数据库（gitignore）
-```
+当前分支目录及两条未合并的研究工作树见上文[分支成果与目录速览](#分支成果与目录速览)。不要将工作树里的未提交代码视作已发布到当前分支。
 
 ## 开发
 
@@ -410,7 +458,12 @@ pytest -v
 
 # 测试覆盖率
 pytest --cov=astock --cov-report=term-missing
+
+# 数据完整性校验
+python tools/verify_data.py
 ```
+
+`tools/verify_data.py` 默认忽略 2000 年以前的历史质量问题，并按 ERROR/WARN 分级输出：ERROR 会导致退出码为 1，WARN 仅提示需要关注。校验内容包括主键重复、交易日缺失、表间日期对齐、完整可用日期、2000 年后核心行情字段空值/OHLC 合法性、最近 60 天股票-日期键级别对齐、技术指标可用性、异常涨跌幅样本，以及独立的 `namechange` schema/完整重复/语义冲突/覆盖/manifest/冲突报告检查。缺少 `namechange` 只记 WARN 以兼容旧 7 表数据集；存在 `namechange` 但字段缺失、必填为空、非法代码、非法日期或完整 6 列重复会记 ERROR；同键不同内容或区间冲突记 WARN。仅当 manifest 为 `completed`，或 `prepared_sha256` 明确匹配当前正式 raw 时，才把 manifest 质量字段与当前 raw 强绑定校验；`running`/`failed` 只作为同步进度提示，不用未完成 manifest 的默认 `quality_status`/计数判定旧正式 raw。新完成快照引用的 `conflict_report` 必须与实际 raw/hash/count 一致，否则记 ERROR。`namechange` 不参与行情完整可用日期计算。
 
 ## 免责声明
 
