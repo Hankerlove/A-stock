@@ -1,0 +1,38 @@
+{
+  "strategy": "value-low-vol",
+  "selection_note": "该策略未做参数寻优。两个窗口中按夏普比率选优：2021-2025 夏普 0.932 > 2006-2025 夏普 0.841，故保留 2021-2025。",
+  "backtest": {
+    "start_date": "20210101",
+    "end_date": "20251231",
+    "initial_cash": 1000000.0,
+    "rebalance_frequency": "monthly"
+  },
+  "params": {
+    "top_n": 5,
+    "lookback_days": 60,
+    "min_amount": 0.0,
+    "pb_weight": 0.45,
+    "pe_weight": 0.35,
+    "volatility_weight": 0.2,
+    "market_cap_weight": 0.0,
+    "max_weight_per_stock": null
+  },
+  "params_note": "top_n=5 由命令行 --top-n 覆盖（策略默认值为 20），其余参数取策略默认值。",
+  "execution": {
+    "commission_rate": 0.0003,
+    "stamp_duty_rate": 0.0005,
+    "slippage_rate": 0.0005,
+    "min_commission": 5.0,
+    "lot_size": 100,
+    "enforce_suspend": true,
+    "enforce_limit": true
+  },
+  "metrics": {
+    "total_return": 0.8029,
+    "annual_return": 0.1254,
+    "max_drawdown": -0.1322,
+    "sharpe": 0.932,
+    "turnover": 28.7,
+    "trade_count": 338
+  }
+}

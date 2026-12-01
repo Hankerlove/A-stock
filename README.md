@@ -2,7 +2,7 @@
 
 A 股本地数据同步、选股策略和回测系统。从 [Tushare Pro](https://tushare.pro) 拉取股票数据，以 Parquet + DuckDB 本地存储，通过 CLI 执行数据管理、策略信号和中低频回测。
 
-> **分支边界：** 本 README 描述当前检出的 `feature/quant` 分支，不代表其他工作树的未提交功能已经集成。当前分支包含 8 张数据表、名称变更同步/校验、内置策略和回测；X5 模型、每日持仓助手及主板 Top3 研究各在独立工作树，不能在当前分支直接运行 `astock advisor`、`astock research` 或 `astock ml`。相关模型仍是实验观察级，不构成可靠买入依据。
+> **范围：** 本版本提供数据同步、技术指标、四个内置选股策略与 T+1 回测。机器学习模型、每日持仓助手和主板 Top3 研究尚未纳入本仓库，仓库中不存在 `astock ml`、`astock advisor`、`astock research` 命令；任何历史实验结论都不构成买入依据。
 
 ## 环境准备
 
@@ -70,60 +70,68 @@ astock backtest run \
 astock config show
 ```
 
-**日常同步注意：** `daily` 已改为**按交易日整日拉取**（`fetch_daily(trade_date=...)`）。此前的实现把股票代码拼成逗号列表分批查询，Tushare 对多 `ts_code` 组合查询会**静默返回 0 行**，导致同步实际未写入数据却被 CLI 显示为“已是最新”，本地行情一度停在旧交易日。现在若某交易日接口返回 0 行，会打印 `[daily] 警告: ... 接口返回 0 行` 明确提示，不再静默通过。仍需按 `stock_basic → trade_cal → daily → adj_factor → daily_basic → suspend_d → tech_indicator` 逐表处理，并运行 `python tools/verify_data.py` 查看完整可用日期；也不要只凭 `[OK]` 判断最新交易日已落盘（`[OK] ... 0 行` 只代表本次没有需要写入的新数据）。`namechange` 是独立快照，按需核验后同步。校验通过也不等于名称资料覆盖完整或模型具备盈利能力。
+**日常同步注意：** `daily` 按交易日整日拉取（`fetch_daily(trade_date=...)`），单个交易日一次请求即可取回全市场行情。若某交易日接口返回 0 行，命令会打印 `[daily] 警告: ... 接口返回 0 行`，此时应人工确认该日上游是否已更新，不要仅凭 `[OK] ... 0 行` 判断最新交易日已落盘（它只代表本次没有需要写入的新数据）。
 
-## 分支成果与目录速览
+推荐按依赖顺序逐表同步，避免连续调用触发 Tushare 频控：
 
-下面区分**当前分支已跟踪的文件**与**其他工作树内尚未合并的研究**。相对 `main`，本分支新增的文件由 `git diff --name-status main...HEAD` 确认；`data/`、`reports/` 等本地文件和别的工作树不能当作已进入当前分支的源码。
+```bash
+for t in stock_basic trade_cal daily adj_factor daily_basic suspend_d tech_indicator; do
+  astock data sync --table $t
+done
+python tools/verify_data.py   # 用“完整可用日期”确认数据真正落地
+```
+
+`namechange` 是独立快照表，按需核验后单独同步。注意校验通过仅代表行情口径自洽，不代表名称资料覆盖完整。
+
+## 目录结构
 
 ```text
 A-Stock/
-├── README.md、AGENTS.md               # 使用说明与项目约定
-├── pyproject.toml、environment.yml     # Python 包与 Conda 环境
-├── config_example.config              # 配置样例；config.yaml 为本地配置
+├── README.md、AGENTS.md                # 使用说明与项目约定
+├── pyproject.toml、environment.yml      # Python 包与 Conda 环境
+├── config_example.config               # 配置样例；config.yaml 为本地配置（不入库）
 ├── src/astock/
-│   ├── core/                           # 配置、异常、日志
+│   ├── core/                            # 配置、异常、日志
 │   ├── data/
-│   │   ├── source/                     # Tushare 接口
-│   │   ├── sync/                       # 行情同步与 namechange 独立快照同步
-│   │   ├── store/                      # DuckDB + Parquet
-│   │   └── indicator/                  # 技术指标
-│   ├── strategy/                       # 四种内置选股策略
-│   ├── backtest/                       # T+1 回测引擎
-│   ├── visualization/                  # K 线图
-│   └── cli/                            # 当前可运行命令入口
-├── tests/                              # 对应模块测试
-├── tools/                              # 数据校验、去重、查询工具
-├── skills/                             # 同步校验与名称冲突处理 Skill
-├── docs/                               # 设计、计划与名称修正审计记录
-├── experiment/                         # 既有策略回测资料
-└── data/                               # 本地行情与名称快照，不作源码提交
+│   │   ├── source/                      # Tushare 接口客户端（重试与频控）
+│   │   ├── sync/                        # 行情同步、namechange 独立快照同步
+│   │   ├── store/                       # DuckDB + Parquet 存储
+│   │   ├── indicator/                   # 技术指标计算
+│   │   └── namechange*.py               # 名称变更校验与 clean 训练表
+│   ├── strategy/                        # 策略注册表、因子库、四个内置策略
+│   ├── backtest/                        # T+1 回测引擎
+│   ├── visualization/                   # 交互式 K 线图
+│   └── cli/                             # Typer 命令入口
+├── tests/                               # 单元测试
+├── tools/                               # 数据校验、去重、查询脚本
+├── skills/                              # 数据同步校验与名称冲突处理 Skill，含人工核验审计源
+├── experiment/                          # 各策略的最优回测结果与最优参数
+└── data/                                # 本地行情与名称快照（不入库）
 ```
 
-**相对 `main`，当前 `feature/quant` 新增：** `src/astock/data/namechange.py`、`src/astock/data/namechange_corrections.py`、`src/astock/data/sync/namechange.py`（名称变更采集、校验和审计修正）；`tests/data/test_namechange*.py`、`tests/cli/test_data_cmd.py`、`tests/tools/test_verify_data.py`；`skills/astock-namechange-conflict/`、`skills/astock-sync-verify/`；`docs/namechange-*` 及 `docs/superpowers/{specs,plans}/` 下的名称同步和 ML 设计/计划文档。数据 CLI、Tushare 客户端、同步管理器、校验脚本及本 README 等是**修改已有文件**，不是新增模块。`docs/superpowers/plans/2026-09-10-xgb-ml-stock-prediction.md` 是实施计划，不表示当前分支已有 `src/astock/ml/`。
+| 目录 | 说明 |
+| --- | --- |
+| `src/astock/data/` | 数据层：Tushare 采集、同步编排、DuckDB + Parquet 存储、技术指标 |
+| `src/astock/strategy/` | 策略层：注册表机制、因子计算、四个内置策略 |
+| `src/astock/backtest/` | 回测层：T+1 执行、成本模拟、绩效指标 |
+| `src/astock/cli/` | 命令行：`config` / `data` / `cal` / `strategy` / `backtest` / `chart` |
+| `experiment/` | 每个策略只保留最优结果与最优参数，说明见 `experiment/README.md` |
+| `skills/` | 本项目自带的操作 Skill 与名称变更人工核验审计源 |
 
-**隔离工作树，尚未合并：**
-
-| 工作树分支 | 已存在的文件和证据 | 在当前分支的状态 |
-|---|---|---|
-| `worktree-xgb-ml-stock-prediction` | `src/astock/ml/` 中的 X5 模型研究、`src/astock/advisor/` 每日评分与持仓事实包、`src/astock/cli/advisor_cmd.py`、`.claude/skills/astock-daily-advisor/SKILL.md`、`tests/ml/`、`tests/advisor/`；本地模型和观察报告在该工作树的 `reports/` | 大量改动仍未提交/未合并；当前分支无 `advisor` 命令。X5 是五交易日相对收益排序的实验模型，分数不是概率。 |
-| `research/mainboard-daily-top3` | `src/astock/research/`、`src/astock/cli/research_cmd.py`、`tests/research/`、`docs/research/`；独立的主板日度 Top3 研究原型 | 改动仍未提交/未合并；正式可交易净收益验收为 `BLOCKED`，未取代 X5，也不能把开发期命中率当盈利能力。 |
-
-这两个工作树都从本仓库派生，但**模型助手与新 Top3 研究目前不是同一条已集成的运行链路**。演示或复核时须在对应工作树使用其源码、模型与只读数据快照；不可把 `main` 或 `feature/quant` 的 `astock` 安装入口误当作已具备研究命令。未提交/本地产物不会因切换分支自动出现在主仓库。
+数据流：`Tushare → TushareClient → SyncManager → DataStore(Parquet/DuckDB) → 技术指标 → 策略信号 → 回测引擎`。
 
 ## 数据表
 
-
-| 表名             | 内容                                | 进度   |
-| -------------- | --------------------------------- | ---- |
-| stock_basic    | 股票基础信息                            | Done |
-| trade_cal      | 交易日历                              | Done |
-| daily          | 日线行情（未复权）                         | Done |
-| adj_factor     | 复权因子                              | Done |
-| daily_basic    | 每日指标（PE/PB等）                      | Done |
-| suspend_d      | 停复牌记录                             | Done |
-| tech_indicator | 技术指标（前复权 MACD/KDJ/RSI/MA/布林带/ATR） | Done |
-| namechange     | 历史股票名称变更记录                         | Done |
+| 表名 | 内容 | 主键 |
+| -------------- | --------------------------------- | --- |
+| stock_basic | 股票基础信息 | `ts_code` |
+| trade_cal | 交易日历 | `cal_date` + `exchange` |
+| daily | 日线行情（未复权） | `ts_code` + `trade_date` |
+| adj_factor | 复权因子 | `ts_code` + `trade_date` |
+| daily_basic | 每日指标（PE/PB/市值/换手率等） | `ts_code` + `trade_date` |
+| suspend_d | 停复牌记录 | `ts_code` + `trade_date` + `suspend_type` |
+| tech_indicator | 技术指标（前复权 MACD/KDJ/RSI/MA/布林带/ATR） | `ts_code` + `trade_date` |
+| namechange | 历史股票名称变更记录 | `ts_code` + `start_date`（可一对多） |
 
 ### namechange 名称变更表
 
@@ -142,7 +150,7 @@ python tools/verify_data.py
 
 每次成功快照都会生成独立语义冲突 JSON：`data/namechange_conflicts/<raw_sha256>.json`，其中包含 `schema_version`、`as_of`、`raw_sha256`、`total_codes`、`rows`、`conflict_count`、`conflict_code_count`、`conflicts`。报告按 raw parquet 内容 hash 寻址；如果后续同步生成完全相同 raw hash，会复用已存在报告并保留报告内首次采集的 `as_of`，不会因当前 manifest 日期不同而覆盖旧报告。即使 `conflict_count=0` 也会生成报告；manifest 中的 `quality_status` 只表示 `clean` 或 `conflicts`，`status=completed` 只表示采集和 raw 提交完成，不等于冲突区间可直接用于训练。训练侧应按冲突报告剔除或人工核验受影响区间，而不是整股历史一刀切删除。
 
-人工核验后的训练表单独存放：`data/namechange_corrections/namechange_corrections.json` 记录每条修正的原始匹配行、修正动作、证据 URL 和理由；同内容的版本化审计源保存在 `docs/namechange-corrections-2026-09-09.json`，用于随 Git 上云留痕。`data/namechange_clean/namechange.parquet` 是在保留 raw 快照不变的前提下生成的严格训练用表。`tools/verify_data.py` 会在 clean 表存在时额外执行严格校验；clean 表若仍有区间冲突或公告日期质量告警，将作为 ERROR 报出。
+人工核验后的训练表单独存放：`data/namechange_corrections/namechange_corrections.json` 记录每条修正的原始匹配行、修正动作、证据 URL 和理由；同内容的版本化审计源保存在 `skills/astock-namechange-conflict/namechange-corrections-2026-09-09.json`，用于随 Git 上云留痕。`data/namechange_clean/namechange.parquet` 是在保留 raw 快照不变的前提下生成的严格训练用表。`tools/verify_data.py` 会在 clean 表存在时额外执行严格校验；clean 表若仍有区间冲突或公告日期质量告警，将作为 ERROR 报出。
 
 边界说明：`namechange` 是 raw 原始表，不是完整 ST 状态库或退市状态库，不会因为股票当前 ST 而删除历史记录；`end_date` 为空只表示该名称区间未在上游记录结束日期，不等同于股票未退市；全量成功只代表本地成功拉取并校验了当前目标代码集合，不保证 Tushare 上游历史完全无缺漏。旧的 `tools/deduplicate.py` 仍只覆盖原 7 表，不处理 `namechange`。
 
@@ -410,25 +418,14 @@ astock backtest run \
 
 ### 回测实验结果
 
-以下为四个内置策略在统一参数下的回测对比（Top 5 持仓，T+1 执行，默认成本参数）。
+下表是每个策略在**保留配置**下的最优结果（同一策略的其它窗口与参数组合已精简，完整口径、被淘汰窗口的成绩和复现命令见 [`experiment/README.md`](experiment/README.md)）。
 
-**短期回测（2021-01-01 ~ 2025-12-31，5 年）**
-
-| 策略 | 调仓频率 | 总收益 | 年化收益 | 最大回撤 | 夏普比率 | 换手率 | 交易笔数 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| dividend-low-vol | 月频 | +162.6% | 22.2% | -14.4% | 1.27 | 59.2 | 428 |
-| value-low-vol | 月频 | +80.3% | 13.0% | -13.2% | 0.93 | 28.7 | 338 |
-| momentum-reversal | 周频 | -76.6% | -26.1% | -84.6% | -0.33 | 456.8 | 2,445 |
-| volume-price-breakout | 周频 | -98.6% | -58.8% | -99.3% | -1.52 | 463.7 | 2,276 |
-
-**长期回测（2006-01-01 ~ 2025-12-31，20 年）**
-
-| 策略 | 调仓频率 | 总收益 | 年化收益 | 最大回撤 | 夏普比率 | 换手率 | 交易笔数 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| dividend-low-vol | 月频 | +3,106% (31.1x) | 19.4% | -69.7% | 0.84 | 119.6 | 1,653 |
-| value-low-vol | 月频 | +3,286% (32.9x) | 20.0% | -69.7% | 0.84 | 121.1 | 1,496 |
-| momentum-reversal | 周频 | -14.5% | -0.8% | -99.3% | 0.21 | 1,714.1 | 9,449 |
-| volume-price-breakout | 周频 | -99.9% | -29.1% | -99.9% | -0.43 | 1,492.0 | 5,720 |
+| 策略 | 调仓频率 | 区间 | 总收益 | 年化收益 | 最大回撤 | 夏普比率 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `dividend-low-vol` | 月频 | 2021-01-04 ~ 2025-12-31 | +206.3% | 26.2% | -10.1% | 1.75 |
+| `value-low-vol` | 月频 | 2021-01-04 ~ 2025-12-31 | +80.3% | 12.5% | -13.2% | 0.93 |
+| `momentum-reversal` | 周频 | 2006-01-04 ~ 2025-12-31 | -14.6% | -0.8% | -99.3% | 0.22 |
+| `volume-price-breakout` | 周频 | 2006-01-04 ~ 2025-12-31 | -99.9% | -28.2% | -99.9% | -0.43 |
 
 **回测参数：**
 
@@ -442,13 +439,12 @@ astock backtest run \
 | 最低佣金 (`--min-commission`) | 5.0 |
 | 交易手数 (`--lot-size`) | 100 |
 | 停牌/涨跌停约束 | 开启 |
-| 策略参数 | 均为默认值 |
+| 策略参数 | 除 `--top-n 5` 外均为默认值；`dividend-low-vol` 另有参数寻优结果 |
 
-> **关键发现：** 红利低波和价值低波策略在两个时间段均表现稳健，短期回撤极小（<15%），长期年化收益约 20%。动量反转和量价突破策略因周频调仓导致极高换手率（年化 400%-1700%），交易成本严重侵蚀收益，在长期回测中几乎亏光本金。详细结果见 `experiment/` 目录。
-
-## 项目结构
-
-当前分支目录及两条未合并的研究工作树见上文[分支成果与目录速览](#分支成果与目录速览)。不要将工作树里的未提交代码视作已发布到当前分支。
+> **结论：**
+> - `dividend-low-vol` 是唯一在短区间内同时具备高收益、可控回撤与高夏普的策略，可优先使用；`value-low-vol` 次之。
+> - `momentum-reversal` 与 `volume-price-breakout` 因周频调仓换手过高（年均 1,500%+），交易成本吞掉全部收益，不适合直接使用。
+> - 涨跌停为近似判定（未区分 ST 的 ±5%、北交所 ±30%），长期窗口的股票池只有当前在市名单，存在幸存者偏差，长期数字不宜直接采信。
 
 ## 开发
 

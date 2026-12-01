@@ -47,11 +47,11 @@ PY
 
 ### 3. 用 docs correction 生成 clean
 
-已核验 correction 的版本化来源在 `docs/namechange-corrections-*.json`。复制到本地数据目录后生成 clean：
+已核验 correction 的版本化来源在 `skills/astock-namechange-conflict/namechange-corrections-*.json`。复制到本地数据目录后生成 clean：
 
 ```bash
 mkdir -p data/namechange_corrections
-cp docs/namechange-corrections-2026-09-09.json \
+cp skills/astock-namechange-conflict/namechange-corrections-2026-09-09.json \
   data/namechange_corrections/namechange_corrections.json
 
 python - <<'PY'
@@ -104,8 +104,8 @@ python tools/verify_data.py
 
 若新增或改变修正：
 
-1. 更新或新增 `docs/namechange-corrections-YYYY-MM-DD.json`。
-2. 更新 `docs/namechange-conflicts-YYYY-MM-DD.md`：列出冲突股票、证据、生效日、clean 处理。
+1. 更新或新增 `skills/astock-namechange-conflict/namechange-corrections-YYYY-MM-DD.json`。
+2. 更新 `skills/astock-namechange-conflict/namechange-conflicts-YYYY-MM-DD.md`：列出冲突股票、证据、生效日、clean 处理。
 3. 重新生成 `data/namechange_clean/namechange.parquet`。
 4. 运行：
 

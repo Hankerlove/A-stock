@@ -1,0 +1,40 @@
+{
+  "strategy": "volume-price-breakout",
+  "selection_note": "该策略未做参数寻优。两个窗口中按夏普比率选优：2006-2025 夏普 -0.432 > 2021-2025 夏普 -1.515，故保留 2006-2025。两个窗口均接近亏光本金，本结果作为负面证据保留。",
+  "backtest": {
+    "start_date": "20060101",
+    "end_date": "20251231",
+    "initial_cash": 1000000.0,
+    "rebalance_frequency": "weekly"
+  },
+  "params": {
+    "top_n": 5,
+    "breakout_window": 20,
+    "volume_window": 5,
+    "volume_multiplier": 2.0,
+    "min_pct_chg": 0.0,
+    "min_amount": 0.0,
+    "price_breakout_weight": 0.6,
+    "volume_breakout_weight": 0.4,
+    "max_weight_per_stock": null
+  },
+  "params_note": "top_n=5 由命令行 --top-n 覆盖（策略默认值为 20），其余参数取策略默认值。",
+  "execution": {
+    "commission_rate": 0.0003,
+    "stamp_duty_rate": 0.0005,
+    "slippage_rate": 0.0005,
+    "min_commission": 5.0,
+    "lot_size": 100,
+    "enforce_suspend": true,
+    "enforce_limit": true
+  },
+  "metrics": {
+    "total_return": -0.9987,
+    "annual_return": -0.2824,
+    "max_drawdown": -0.9995,
+    "sharpe": -0.432,
+    "turnover": 1492.0,
+    "trade_count": 5720
+  },
+  "caveat": "周频调仓 + 突破信号追高，换手极高且胜率低，20 年累计亏损 99.87%；不可直接使用。"
+}

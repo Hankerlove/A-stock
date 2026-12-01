@@ -1,0 +1,40 @@
+{
+  "strategy": "momentum-reversal",
+  "selection_note": "该策略未做参数寻优。两个窗口中按夏普比率选优：2006-2025 夏普 0.215 > 2021-2025 夏普 -0.328，故保留 2006-2025。两个窗口均为负收益，本结果作为负面证据保留。",
+  "backtest": {
+    "start_date": "20060101",
+    "end_date": "20251231",
+    "initial_cash": 1000000.0,
+    "rebalance_frequency": "weekly"
+  },
+  "params": {
+    "top_n": 5,
+    "momentum_window": 60,
+    "reversal_window": 5,
+    "skip_days": 0,
+    "min_amount": 0.0,
+    "momentum_weight": 0.7,
+    "reversal_weight": 0.3,
+    "volatility_weight": 0.0,
+    "max_weight_per_stock": null
+  },
+  "params_note": "top_n=5 由命令行 --top-n 覆盖（策略默认值为 20），其余参数取策略默认值。",
+  "execution": {
+    "commission_rate": 0.0003,
+    "stamp_duty_rate": 0.0005,
+    "slippage_rate": 0.0005,
+    "min_commission": 5.0,
+    "lot_size": 100,
+    "enforce_suspend": true,
+    "enforce_limit": true
+  },
+  "metrics": {
+    "total_return": -0.1455,
+    "annual_return": -0.0078,
+    "max_drawdown": -0.9926,
+    "sharpe": 0.215,
+    "turnover": 1714.1,
+    "trade_count": 9449
+  },
+  "caveat": "周频调仓导致极高换手，交易成本吞噬全部收益；长期窗口另存在股票池幸存者偏差。"
+}
