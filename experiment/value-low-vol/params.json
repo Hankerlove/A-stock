@@ -28,11 +28,20 @@
     "enforce_limit": true
   },
   "metrics": {
+    "total_return": 0.8121233278,
+    "annual_return": 0.1316885734,
+    "max_drawdown": -0.1349079417,
+    "sharpe": 0.9443900078,
+    "turnover": 27.503818,
+    "trade_count": 328
+  },
+  "metrics_before_survivorship_fix": {
     "total_return": 0.8029,
     "annual_return": 0.1254,
     "max_drawdown": -0.1322,
     "sharpe": 0.932,
     "turnover": 28.7,
     "trade_count": 338
-  }
+  },
+  "survivorship_fix_note": "2026-12-02 补采 344 只退市股票日线后按相同参数重跑：总收益 +80.29% → +81.21%，夏普 0.932 → 0.944，最大回撤 -13.22% → -13.49%。metrics 为补采后的可信结果。"
 }

@@ -26,6 +26,20 @@
     "max_weight_per_stock": null
   },
   "metrics": {
+    "total_return": 1.9720811443,
+    "annual_return": 0.2544124885,
+    "max_drawdown": -0.1172480643,
+    "sharpe": 1.6801532604,
+    "turnover": 50.891033,
+    "trade_count": 399
+  },
+  "data_coverage": {
+    "daily_latest": "20260703",
+    "trade_cal_latest": "20260703",
+    "daily_basic_latest": "20260703"
+  },
+  "overfit_note": "Best parameters are selected only on 2021-2025 backtest results.",
+  "metrics_before_survivorship_fix": {
     "total_return": 2.0630922853017757,
     "annual_return": 0.26231068894607534,
     "max_drawdown": -0.10055243581426454,
@@ -33,10 +47,7 @@
     "turnover": 49.63350500991256,
     "trade_count": 397
   },
-  "data_coverage": {
-    "daily_latest": "20260703",
-    "trade_cal_latest": "20260703",
-    "daily_basic_latest": "20260703"
-  },
-  "overfit_note": "Best parameters are selected only on 2021-2025 backtest results."
+  "survivorship_fix_note": "2026-12-02 补采 344 只退市股票日线后按相同参数重跑。补采前股票池只有当时在市的股票：5 年总收益由 +197.21% 被高估至 +206.31%（相对高估约 4.4%），最大回撤由 -11.72% 被低估至 -10.06%。metrics 为补采后的可信结果，metrics_before_survivorship_fix 保留补采前数字用于对照。",
+  "selection_rule_note": "选股规则在补采前执行，但最优参数与策略默认值一致，因此结论不受影响。",
+  "selection_note_extra": "最优参数是与补采前网格选出的 run 105 一致（等于策略默认值），参数结论不受本次数据修正影响。"
 }

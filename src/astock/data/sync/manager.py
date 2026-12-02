@@ -135,27 +135,28 @@ class SyncManager:
         ]["cal_date"].drop_duplicates().sort_values().tolist()
         return trade_days
 
-    def _get_active_stocks(self, trade_date: str) -> list[str]:
-        stocks = self.store.load("stock_basic")
-        active = []
-        suspended = set(self.store.get_suspended_stocks(trade_date))
-        for _, row in stocks.iterrows():
-            if row["list_status"] != "L":
-                continue
-            if pd.notna(row["list_date"]) and row["list_date"] > trade_date:
-                continue
-            if pd.notna(row["delist_date"]) and row["delist_date"] < trade_date:
-                continue
-            if row["ts_code"] not in suspended:
-                active.append(row["ts_code"])
-        return active
-
     def _sync_stock_basic(self, mode: str) -> SyncResult:
+        """同步股票基础信息：在市（L）+ 已退市（D）。
+
+        只保存 L 会让历史回测的股票池退化为"今天的幸存者"，产生幸存者偏差。
+        这里同时保存 D 记录（带 delist_date），由 active_universe 按交易日过滤。
+        """
         try:
-            print("  [stock_basic] 拉取中...", flush=True)
-            df = self.client.fetch_stock_basic()
+            print("  [stock_basic] 拉取中（L + D）...", flush=True)
+            listed = self.client.fetch_stock_basic(list_status="L")
+            try:
+                delisted = self.client.fetch_stock_basic(list_status="D")
+            except Exception as exc:  # 退市名单失败不应让整个同步失败
+                delisted = pd.DataFrame()
+                print(f"  [stock_basic] 退市名单拉取失败，仅保存在市记录: {exc}", flush=True)
+            if delisted is not None and not delisted.empty:
+                df = pd.concat([listed, delisted], ignore_index=True)
+            else:
+                df = listed
+            df = df.drop_duplicates(subset=["ts_code"], keep="first")
             self.store.save("stock_basic", df, mode="replace")
-            print(f"  [stock_basic] 完成，{len(df)} 条记录", flush=True)
+            n_listed = int((df["list_status"] == "L").sum()) if "list_status" in df.columns else len(df)
+            print(f"  [stock_basic] 完成，{len(df)} 条记录（L={n_listed}，D={len(df) - n_listed}）", flush=True)
             return SyncResult(
                 table="stock_basic", mode=mode, rows=len(df), status="success",
             )

@@ -217,6 +217,35 @@ def test_active_universe_accepts_integer_delist_date():
     assert active_universe(stock_basic, "20240105") == {"000001.SZ"}
 
 
+def test_active_universe_includes_delisted_stock_during_listing_period():
+    """退市股在退市日之前必须留在历史股票池，否则长窗口回测产生幸存者偏差。"""
+    stock_basic = pd.DataFrame({
+        "ts_code": ["000001.SZ", "600001.SH"],
+        "list_status": ["L", "D"],
+        "list_date": ["20000101", "19980122"],
+        "delist_date": ["", "20091215"],
+    })
+
+    # 退市前的交易日：两只都在池内
+    assert active_universe(stock_basic, "20080102") == {"000001.SZ", "600001.SH"}
+    # 退市日当天仍可交易
+    assert "600001.SH" in active_universe(stock_basic, "20091215")
+    # 退市之后：只剩在市股票
+    assert active_universe(stock_basic, "20100104") == {"000001.SZ"}
+
+
+def test_active_universe_excludes_stock_listed_after_date():
+    """上市日之前的日期不应把股票纳入池（无论 L 还是 D）。"""
+    stock_basic = pd.DataFrame({
+        "ts_code": ["600001.SH"],
+        "list_status": ["D"],
+        "list_date": ["19980122"],
+        "delist_date": ["20091215"],
+    })
+
+    assert active_universe(stock_basic, "19950103") == set()
+
+
 def test_value_low_vol_uses_value_fields():
     strategy = get_strategy(
         "value-low-vol",

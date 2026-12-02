@@ -74,6 +74,36 @@ class TestSyncManager:
         assert result.table == "stock_basic"
         assert result.rows == 1
 
+    def test_sync_stock_basic_keeps_delisted_records(self, sync_manager):
+        """stock_basic 必须同时保留 L 与 D，否则历史回测股票池只剩幸存者。"""
+        listed = pd.DataFrame({
+            "ts_code": ["000001.SZ"],
+            "symbol": ["000001"],
+            "name": ["平安银行"],
+            "list_status": ["L"],
+            "list_date": ["19910403"],
+            "delist_date": [None],
+        })
+        delisted = pd.DataFrame({
+            "ts_code": ["600001.SH"],
+            "symbol": ["600001"],
+            "name": ["邯郸钢铁"],
+            "list_status": ["D"],
+            "list_date": ["19980122"],
+            "delist_date": ["20091215"],
+        })
+        sync_manager.client.fetch_stock_basic.side_effect = (
+            lambda list_status="L": listed if list_status == "L" else delisted
+        )
+
+        result = sync_manager._sync_stock_basic("full")
+
+        assert result.status == "success"
+        assert result.rows == 2
+        saved = sync_manager.store.load("stock_basic")
+        assert set(saved["list_status"]) == {"L", "D"}
+        assert saved.loc[saved["ts_code"] == "600001.SH", "delist_date"].iloc[0] == "20091215"
+
     def test_sync_trade_cal_full(self, sync_manager):
         result = sync_manager._sync_trade_cal("full")
         assert result.status == "success"

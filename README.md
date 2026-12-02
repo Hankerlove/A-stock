@@ -83,6 +83,18 @@ python tools/verify_data.py   # 用“完整可用日期”确认数据真正落
 
 `namechange` 是独立快照表，按需核验后单独同步。注意校验通过仅代表行情口径自洽，不代表名称资料覆盖完整。
 
+**退市股票与幸存者偏差：** `stock_basic` 同时保存在市（`list_status='L'`）与已退市（`'D'`，含 `delist_date`）两类记录，选股与回测按交易日取"当日仍在市"的股票池。若只保留在市名单，长窗口回测的股票池就只剩"今天的幸存者"，收益会被系统性高估。
+
+Tushare 按交易日整日拉取时**不会返回已退市的股票**，因此退市股的日线需要单独补采（单票接口可以取到完整历史）：
+
+```bash
+python tools/backfill_delisted.py            # 只补缺失的，可反复运行
+python tools/backfill_delisted.py --force    # 全部重拉
+python tools/backfill_delisted.py --limit 20 # 试跑前 20 只
+```
+
+补采只影响历史覆盖范围，不会改写已有行情。
+
 ## 目录结构
 
 ```text
@@ -124,7 +136,7 @@ A-Stock/
 
 | 表名 | 内容 | 主键 |
 | -------------- | --------------------------------- | --- |
-| stock_basic | 股票基础信息 | `ts_code` |
+| stock_basic | 股票基础信息（在市 `L` + 已退市 `D`，含退市日） | `ts_code` |
 | trade_cal | 交易日历 | `cal_date` + `exchange` |
 | daily | 日线行情（未复权） | `ts_code` + `trade_date` |
 | adj_factor | 复权因子 | `ts_code` + `trade_date` |
@@ -422,8 +434,8 @@ astock backtest run \
 
 | 策略 | 调仓频率 | 区间 | 总收益 | 年化收益 | 最大回撤 | 夏普比率 |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| `dividend-low-vol` | 月频 | 2021-01-04 ~ 2025-12-31 | +206.3% | 26.2% | -10.1% | 1.75 |
-| `value-low-vol` | 月频 | 2021-01-04 ~ 2025-12-31 | +80.3% | 12.5% | -13.2% | 0.93 |
+| `dividend-low-vol` | 月频 | 2021-01-04 ~ 2025-12-31 | +197.2% | 25.4% | -11.7% | 1.68 |
+| `value-low-vol` | 月频 | 2021-01-04 ~ 2025-12-31 | +81.2% | 13.2% | -13.5% | 0.94 |
 | `momentum-reversal` | 周频 | 2006-01-04 ~ 2025-12-31 | -14.6% | -0.8% | -99.3% | 0.22 |
 | `volume-price-breakout` | 周频 | 2006-01-04 ~ 2025-12-31 | -99.9% | -28.2% | -99.9% | -0.43 |
 
@@ -444,7 +456,8 @@ astock backtest run \
 > **结论：**
 > - `dividend-low-vol` 是唯一在短区间内同时具备高收益、可控回撤与高夏普的策略，可优先使用；`value-low-vol` 次之。
 > - `momentum-reversal` 与 `volume-price-breakout` 因周频调仓换手过高（年均 1,500%+），交易成本吞掉全部收益，不适合直接使用。
-> - 涨跌停为近似判定（未区分 ST 的 ±5%、北交所 ±30%），长期窗口的股票池只有当前在市名单，存在幸存者偏差，长期数字不宜直接采信。
+> - `dividend-low-vol` 与 `value-low-vol` 两行已包含退市股票池（补采 344 只退市股后重跑）；两条 20 年周频结果产生于补采之前，含轻微幸存者偏差。
+> - 涨跌停为近似判定（未区分 ST 的 ±5%、北交所 ±30%）；长期窗口穿越多轮制度变化，长期数字不宜直接采信。
 
 ## 开发
 
@@ -457,6 +470,9 @@ pytest --cov=astock --cov-report=term-missing
 
 # 数据完整性校验
 python tools/verify_data.py
+
+# 补采退市股票历史（修复长窗口回测的幸存者偏差）
+python tools/backfill_delisted.py
 ```
 
 `tools/verify_data.py` 默认忽略 2000 年以前的历史质量问题，并按 ERROR/WARN 分级输出：ERROR 会导致退出码为 1，WARN 仅提示需要关注。校验内容包括主键重复、交易日缺失、表间日期对齐、完整可用日期、2000 年后核心行情字段空值/OHLC 合法性、最近 60 天股票-日期键级别对齐、技术指标可用性、异常涨跌幅样本，以及独立的 `namechange` schema/完整重复/语义冲突/覆盖/manifest/冲突报告检查。缺少 `namechange` 只记 WARN 以兼容旧 7 表数据集；存在 `namechange` 但字段缺失、必填为空、非法代码、非法日期或完整 6 列重复会记 ERROR；同键不同内容或区间冲突记 WARN。仅当 manifest 为 `completed`，或 `prepared_sha256` 明确匹配当前正式 raw 时，才把 manifest 质量字段与当前 raw 强绑定校验；`running`/`failed` 只作为同步进度提示，不用未完成 manifest 的默认 `quality_status`/计数判定旧正式 raw。新完成快照引用的 `conflict_report` 必须与实际 raw/hash/count 一致，否则记 ERROR。`namechange` 不参与行情完整可用日期计算。

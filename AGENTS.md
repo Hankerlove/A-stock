@@ -26,6 +26,7 @@ A 股量化交易系统。Phase 1 数据同步 + Phase 2 策略回测已完成�
 - `src/astock/backtest/` — 回测引擎（T+1 调仓、成本模拟、绩效指标）
 - `src/astock/cli/` — Typer 命令入口（config / data / cal / strategy / backtest / chart 六组子命令）
 - `tools/verify_data.py` — 数据完整性校验脚本（行情日期/键级别对齐 + namechange raw/clean 独立校验）
+- `tools/backfill_delisted.py` — 退市股票历史补采（单票拉取，修复长窗口回测的幸存者偏差；可反复运行）
 - `tools/deduplicate.py` — 按主键去重脚本（旧 7 表覆盖，不处理 namechange）
 - `experiment/` — 各策略的最优回测结果与最优参数，说明见 `experiment/README.md`
 - `skills/` — 项目自带操作 Skill；`skills/astock-namechange-conflict/` 内含名称变更人工核验审计源（corrections/report JSON+MD）
@@ -43,6 +44,12 @@ Phase 1（数据同步）+ Phase 2（策略回测）的代码已合并进 `main`
 
 ### 数据表（8 张）
 stock_basic, trade_cal, daily, adj_factor, daily_basic, suspend_d, tech_indicator, namechange
+
+### 退市股票与幸存者偏差
+- `stock_basic` 保存**两类记录**：在市 `list_status='L'` 与已退市 `'D'`（含 `delist_date`）。`_sync_stock_basic` 每次同步都会合并 L 与 D，不要改回只存 L
+- `active_universe` 同时接受 `L` 与 `D`，再由 `delist_date` 决定某交易日是否在池；只认 `L` 会让长窗口回测退化为"今天的幸存者"
+- **Tushare 按 `trade_date` 整日拉取不会返回已退市股票**，退市股日线必须用 `tools/backfill_delisted.py` 按 `ts_code` 逐只补采（幂等，可反复运行）。`adj_factor` / `daily_basic` 的整日接口**不受此限制**，通常已覆盖
+- 新增退市股票的历史在其退市前已被日常同步采集，无需重新补采；补采脚本主要补齐"日常同步开始之前就已退市"的存量缺口
 
 ### namechange 边界
 - `namechange` 是独立历史名称变更 raw 快照表，不参与行情完整可用日期计算，也不要求重同步其他 7 表

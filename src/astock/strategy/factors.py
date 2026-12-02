@@ -58,7 +58,10 @@ def active_universe(stock_basic: pd.DataFrame, trade_date: str) -> set[str]:
     if stock_basic.empty:
         return set()
     require_columns(stock_basic, ["ts_code", "list_status", "list_date"], "stock_basic")
-    active = stock_basic[stock_basic["list_status"] == "L"].copy()
+    # 退市股票在退市日之前同样是历史可交易标的。若只保留 list_status='L'，
+    # 长窗口回测的股票池就只剩"今天的幸存者"，产生幸存者偏差。
+    # 退市由下面的 delist_date 过滤负责。
+    active = stock_basic[stock_basic["list_status"].isin(["L", "D"])].copy()
     list_date = _date_text(active["list_date"])
     active = active[(list_date.isna() | (list_date <= trade_date)).fillna(False)]
     if "delist_date" in active.columns:
@@ -68,7 +71,10 @@ def active_universe(stock_basic: pd.DataFrame, trade_date: str) -> set[str]:
 
 
 def _date_text(values: pd.Series) -> pd.Series:
-    return values.astype("string").str.replace(r"\.0$", "", regex=True).str.zfill(8)
+    """把日期列统一成 8 位字符串；空串按缺失处理，避免被当成"很早的日期"。"""
+    text = values.astype("string").str.replace(r"\.0$", "", regex=True)
+    text = text.replace("", pd.NA)
+    return text.str.zfill(8)
 
 
 def trailing_volatility(
